@@ -24,6 +24,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.Collections;
 import java.util.List;
@@ -49,7 +50,7 @@ class Flightradar24LookupSource implements FlightLookupSource {
         try (Response httpResponse = this.getHttpClient().newCall(httpRequest).execute()) {
             String httpResponseBody = httpResponse.body().string();
             Document htmlDocument = Jsoup.parse(httpResponseBody);
-            Element dataTableElement = htmlDocument.selectFirst("table#tbl-datatable");
+            Element dataTableElement = htmlDocument.selectFirst("table[aria-labelledby='flight-history-title']");
             if (dataTableElement != null) {
                 return this.createFlightFromDataTable(dataTableElement, flightLookupRequest.getAirlineCode(), flightLookupRequest.getFlightNumber(), flightLookupRequest);
             }
@@ -71,20 +72,25 @@ class Flightradar24LookupSource implements FlightLookupSource {
     private Flight createFlight(String airlineCode, String flightNumber, Flightradar24DataFlight internalFlight) {
 
         Airport departureAirport = this.getAirportsRepository().loadAirportByCode(internalFlight.getDepartureAirportCode());
-        LocalDateTime departureLocalTime = departureAirport.computeLocalDateTime(internalFlight.getDepartureTime());
+        LocalDateTime departureLocalTime = internalFlight.getDepartureTime();
+        ZonedDateTime departureZonedTime = departureLocalTime.atZone(departureAirport.getTimezoneId());
         AirportContact departureContact = new AirportContact();
         departureContact.setAirport(departureAirport);
-        departureContact.setDateLocal(departureLocalTime.toLocalDate());
-        departureContact.setTimeLocal(departureLocalTime.toLocalTime());
-        departureContact.setDateTimeUtc(internalFlight.getDepartureTime());
+        departureContact.setDateLocal(departureZonedTime.toLocalDate());
+        departureContact.setTimeLocal(departureZonedTime.toLocalTime());
+        departureContact.setDateTimeUtc(departureZonedTime.toInstant());
 
         Airport arrivalAirport = this.getAirportsRepository().loadAirportByCode(internalFlight.getArrivalAirportCode());
-        LocalDateTime arrivalLocalTime = arrivalAirport.computeLocalDateTime(internalFlight.getArrivalTime());
+        LocalDateTime arrivalLocalTime = internalFlight.getArrivalTime();
+        ZonedDateTime arrivalZonedTime = arrivalLocalTime.atZone(arrivalAirport.getTimezoneId());
+        if (arrivalZonedTime.isBefore(departureZonedTime)) {
+            arrivalZonedTime = arrivalZonedTime.plus(1, ChronoUnit.DAYS);
+        }
         AirportContact arrivalContact = new AirportContact();
         arrivalContact.setAirport(arrivalAirport);
-        arrivalContact.setDateLocal(arrivalLocalTime.toLocalDate());
-        arrivalContact.setTimeLocal(arrivalLocalTime.toLocalTime());
-        arrivalContact.setDateTimeUtc(internalFlight.getArrivalTime());
+        arrivalContact.setDateLocal(arrivalZonedTime.toLocalDate());
+        arrivalContact.setTimeLocal(arrivalZonedTime.toLocalTime());
+        arrivalContact.setDateTimeUtc(arrivalZonedTime.toInstant());
 
         Aircraft aircraft = new Aircraft();
         aircraft.setRegistration(internalFlight.getAircraftRegistration());
@@ -99,7 +105,7 @@ class Flightradar24LookupSource implements FlightLookupSource {
         externalFlight.setDepartureContact(departureContact);
         externalFlight.setArrivalContact(arrivalContact);
         externalFlight.setFlightDistance(FlightlogHelper.computeDistanceInKilometers(departureAirport.getLongitude(), departureAirport.getLatitude(), arrivalAirport.getLongitude(), arrivalAirport.getLatitude()));
-        externalFlight.setFlightDuration(Duration.between(internalFlight.getDepartureTime(), internalFlight.getArrivalTime().plus(1, ChronoUnit.MINUTES)));
+        externalFlight.setFlightDuration(Duration.between(departureZonedTime, arrivalZonedTime));
         externalFlight.setAircraft(aircraft);
         externalFlight.setAirline(this.getAirlinesRepository().loadAirlineByCode(airlineCode));
         externalFlight.setFlightNumber(flightNumber);

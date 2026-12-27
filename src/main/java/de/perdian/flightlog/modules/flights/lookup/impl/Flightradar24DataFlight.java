@@ -3,13 +3,13 @@ package de.perdian.flightlog.modules.flights.lookup.impl;
 import org.apache.commons.lang3.builder.ToStringBuilder;
 import org.apache.commons.lang3.builder.ToStringStyle;
 
-import java.time.Instant;
+import java.time.LocalDateTime;
 
 class Flightradar24DataFlight {
 
-    private Instant departureTime = null;
+    private LocalDateTime departureTime = null;
     private String departureAirportCode = null;
-    private Instant arrivalTime = null;
+    private LocalDateTime arrivalTime = null;
     private String arrivalAirportCode = null;
     private String aircraftTypeCode = null;
     private String aircraftRegistration = null;
@@ -19,10 +19,10 @@ class Flightradar24DataFlight {
         return ToStringBuilder.reflectionToString(this, ToStringStyle.NO_CLASS_NAME_STYLE);
     }
 
-    Instant getDepartureTime() {
+    LocalDateTime getDepartureTime() {
         return this.departureTime;
     }
-    void setDepartureTime(Instant departureTime) {
+    void setDepartureTime(LocalDateTime departureTime) {
         this.departureTime = departureTime;
     }
 
@@ -33,10 +33,10 @@ class Flightradar24DataFlight {
         this.departureAirportCode = departureAirportCode;
     }
 
-    Instant getArrivalTime() {
+    LocalDateTime getArrivalTime() {
         return this.arrivalTime;
     }
-    void setArrivalTime(Instant arrivalTime) {
+    void setArrivalTime(LocalDateTime arrivalTime) {
         this.arrivalTime = arrivalTime;
     }
 

@@ -6,16 +6,22 @@ import org.jsoup.select.Elements;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 class Flightradar24DataTable {
 
     private static final Logger log = LoggerFactory.getLogger(Flightradar24DataTable.class);
+    private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+    private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("h:mm a");
+    private static final Pattern STATUS_PATTERN = Pattern.compile("(.*?) (\\d+\\:\\d+ .*?)");
 
     private Map<Flightradar24DataTableColumn, Integer> columnsToIndexMap = null;
     private Elements rowElements = null;
@@ -44,73 +50,61 @@ class Flightradar24DataTable {
     }
 
     private Flightradar24DataFlight extractFlightForRow(Element rowElement) {
-        Instant actualDepartureTime = this.extractTimeValueForColumn(Flightradar24DataTableColumn.ACTUAL_DEPARTURE_TIME, rowElement);
-        Instant actualArrivalTime = this.extractTimeValueForColumn(Flightradar24DataTableColumn.STATUS, rowElement);
-        if (actualDepartureTime == null || actualArrivalTime == null) {
+        try {
+
+            Elements columns = rowElement.select("td");
+            Element dateElement = columns.get(this.getColumnsToIndexMap().get(Flightradar24DataTableColumn.DATE));
+            Element isoDateElement = dateElement == null ? null : dateElement.selectFirst("time");
+            String isoDateString = isoDateElement == null ? null : isoDateElement.attr("datetime");
+
+            Element fromElement = columns.get(this.getColumnsToIndexMap().get(Flightradar24DataTableColumn.FROM));
+            Element fromAirportCodeElement = fromElement.selectFirst("span.text-semantic-airport-text");
+            String fromAirportCode = fromAirportCodeElement == null ? null : fromAirportCodeElement.text().strip().toUpperCase();
+
+            Element toElement = columns.get(this.getColumnsToIndexMap().get(Flightradar24DataTableColumn.TO));
+            Element toAirportCodeElement = toElement.selectFirst("span.text-semantic-airport-text");
+            String toAirportCode = toAirportCodeElement == null ? null : toAirportCodeElement.text().strip().toUpperCase();
+
+            Element aircraftElement = columns.get(this.getColumnsToIndexMap().get(Flightradar24DataTableColumn.AIRCRAFT));
+            Element aircraftLinkElement = aircraftElement == null ? null : aircraftElement.selectFirst("a");
+            String aircraftTypeCode = aircraftLinkElement == null ? null : aircraftLinkElement.text().strip().toUpperCase();
+            if (StringUtils.isEmpty(aircraftTypeCode)) {
+                Element aircraftTypeCodeElement = aircraftElement.selectFirst("span.text-semantic-text-primary");
+                aircraftTypeCode = aircraftTypeCodeElement == null ? null : aircraftTypeCodeElement.text().strip().toUpperCase();
+            }
+            Element aircraftRegistrationElement = aircraftElement.selectFirst("span.text-semantic-aircraft-registration-text");
+            String aircraftRegistration = aircraftRegistrationElement == null ? null : aircraftRegistrationElement.text().strip().toUpperCase();
+
+            Element departureTimeElement = columns.get(this.getColumnsToIndexMap().get(Flightradar24DataTableColumn.ACTUAL_DEPARTURE_TIME));
+            String departureTimeString = departureTimeElement == null ? null : departureTimeElement.text().strip();
+
+            Element statusElement = columns.get(this.getColumnsToIndexMap().get(Flightradar24DataTableColumn.STATUS));
+            String statusString = statusElement == null ? null : statusElement.text().strip();
+            Matcher statusMatcher = StringUtils.isEmpty(statusString) ? null : STATUS_PATTERN.matcher(statusString);
+            String arrivalTimeString = null;
+            if (statusMatcher.matches()) {
+                String statusValueString = statusMatcher.group(1).strip();
+                if ("Landed".equalsIgnoreCase(statusValueString)) {
+                    arrivalTimeString = statusMatcher.group(2);
+                }
+            }
+
+            if (StringUtils.isNoneEmpty(isoDateString, departureTimeString, arrivalTimeString)) {
+                Flightradar24DataFlight flight = new Flightradar24DataFlight();
+                flight.setDepartureAirportCode(fromAirportCode);
+                flight.setDepartureTime(LocalTime.parse(departureTimeString, TIME_FORMATTER).atDate(LocalDate.parse(isoDateString, DATE_FORMATTER)));
+                flight.setArrivalAirportCode(toAirportCode);
+                flight.setArrivalTime(LocalTime.parse(arrivalTimeString, TIME_FORMATTER).atDate(LocalDate.parse(isoDateString, DATE_FORMATTER)));
+                flight.setAircraftRegistration(aircraftRegistration);
+                flight.setAircraftTypeCode(aircraftTypeCode);
+                return flight;
+            } else {
+                return null;
+            }
+
+        } catch (Exception e) {
+            log.warn("Cannot parse flight from Flighradar24", e);
             return null;
-        } else {
-            Flightradar24DataFlight resultFlight = new Flightradar24DataFlight();
-            resultFlight.setDepartureAirportCode(this.extractAirportCodeValueForColumn(Flightradar24DataTableColumn.FROM, rowElement));
-            resultFlight.setDepartureTime(actualDepartureTime);
-            resultFlight.setArrivalAirportCode(this.extractAirportCodeValueForColumn(Flightradar24DataTableColumn.TO, rowElement));
-            resultFlight.setArrivalTime(actualArrivalTime);
-            resultFlight.setAircraftTypeCode(this.extractAircraftCodeValueForColumn(Flightradar24DataTableColumn.AIRCRAFT, rowElement));
-            resultFlight.setAircraftRegistration(this.extractAircraftRegistrationValueForColumn(Flightradar24DataTableColumn.AIRCRAFT, rowElement));
-            return resultFlight;
-        }
-    }
-
-    private String extractAirportCodeValueForColumn(Flightradar24DataTableColumn column, Element rowElement) {
-        return this.extractValueForColumn(column, rowElement, cellElement -> {
-            Element airportElement = cellElement.selectFirst("a");
-            String airportCodeString = airportElement == null ? null : airportElement.text().strip();
-            if (StringUtils.isEmpty(airportCodeString)) {
-                return null;
-            } else if (airportCodeString.startsWith("(") && airportCodeString.endsWith(")")) {
-                return airportCodeString.substring(1, airportCodeString.length() - 1);
-            } else {
-                return null;
-            }
-        });
-    }
-
-    private Instant extractTimeValueForColumn(Flightradar24DataTableColumn column, Element rowElement) {
-        return this.extractValueForColumn(column, rowElement, cellElement -> {
-            String dataTimestampValue = cellElement == null ? null : cellElement.attr("data-timestamp");
-            if (StringUtils.isEmpty(dataTimestampValue)) {
-                return null;
-            } else {
-                return Instant.ofEpochSecond(Long.parseLong(dataTimestampValue));
-            }
-        });
-    }
-
-    private String extractAircraftCodeValueForColumn(Flightradar24DataTableColumn column, Element rowElement) {
-        return this.extractValueForColumn(column, rowElement, cellElement -> cellElement.ownText().strip());
-    }
-
-    private String extractAircraftRegistrationValueForColumn(Flightradar24DataTableColumn column, Element rowElement) {
-        return this.extractValueForColumn(column, rowElement, cellElement -> {
-            Element aircraftRegistrationElement = cellElement.selectFirst("a");
-            String aircraftRegistrationString = aircraftRegistrationElement == null ? null : aircraftRegistrationElement.text().strip();
-            if (StringUtils.isEmpty(aircraftRegistrationString)) {
-                return null;
-            } else if (aircraftRegistrationString.startsWith("(") && aircraftRegistrationString.endsWith(")")) {
-                return aircraftRegistrationString.substring(1, aircraftRegistrationString.length() - 1);
-            } else {
-                return null;
-            }
-        });
-    }
-
-    private <T> T extractValueForColumn(Flightradar24DataTableColumn column, Element rowElement, Function<Element, T> cellToValueFunction) {
-        Integer columnIndex = this.getColumnsToIndexMap().get(column);
-        if (columnIndex == null) {
-            log.warn("Cannot resolve flightradar24 column index for requested column: {}", column);
-            return null;
-        } else {
-            Element cellElement = rowElement.select("td").get(columnIndex);
-            return cellElement == null ? null : cellToValueFunction.apply(cellElement);
         }
     }
 
